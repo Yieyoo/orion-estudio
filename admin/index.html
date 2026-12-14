@@ -24,6 +24,10 @@
         <svg viewBox="0 0 24 24"><path d="M12 21s-7-6.1-7-11.5a7 7 0 0 1 14 0C19 14.9 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg>
         Buscar prospectos
       </a>
+      <a href="#hoy" data-nav="hoy">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+        Para hoy <b class="b-alert" id="nav-count-today">0</b>
+      </a>
       <a href="#clientes" data-nav="clientes" class="is-active">
         <svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M16 4.5a3.5 3.5 0 0 1 0 7M18 14c2 .6 3 2.8 3 6"/></svg>
         Clientes <b id="nav-count-all">0</b>
@@ -90,11 +94,21 @@
     <div id="views">
     <div class="view" data-view="clientes">
     <section class="kpis" aria-label="Resumen">
-      <article class="kpi"><p>Total en cartera</p><strong id="kpi-total">0</strong><small>prospectos y clientes</small></article>
-      <article class="kpi"><p>Sin respuesta</p><strong id="kpi-silent">0</strong><small>necesitan seguimiento</small></article>
-      <article class="kpi kpi-dark"><p>Propuestas abiertas</p><strong id="kpi-pipeline">$0</strong><small id="kpi-pipeline-count">0 propuestas</small></article>
-      <article class="kpi"><p>Tasa de respuesta</p><strong id="kpi-rate">0%</strong><div class="meter"><i id="kpi-rate-bar"></i></div></article>
-      <button type="button" class="kpi kpi-lost" id="kpi-lost-btn" data-filter="perdido"><p>Perdidos</p><strong id="kpi-lost">0</strong><small>fuera de la cartera · ver lista</small></button>
+      <button type="button" class="kpi kpi-btn" data-filter="all"><p>En proceso</p><strong id="kpi-active">0</strong><small id="kpi-active-note">contactados y respondieron</small></button>
+      <a class="kpi kpi-dark kpi-btn" href="#propuestas"><p>Propuestas abiertas</p><strong id="kpi-pipeline">$0</strong><small id="kpi-pipeline-count">0 propuestas</small></a>
+      <article class="kpi kpi-money"><p>Clientes · cobrado</p><strong id="kpi-paid">$0</strong><small id="kpi-paid-note">0 clientes</small></article>
+      <button type="button" class="kpi kpi-btn kpi-pause" id="kpi-silent-btn" data-filter="silencio"><p>Sin respuesta</p><strong id="kpi-silent">0</strong><small>en pausa · último mensaje en un mes</small></button>
+      <button type="button" class="kpi kpi-btn kpi-lost" id="kpi-lost-btn" data-filter="perdido"><p>Perdidos</p><strong id="kpi-lost">0</strong><small>fuera de la cartera · ver lista</small></button>
+    </section>
+    <section class="overview" aria-label="Propuestas y clientes">
+      <div class="ov-col">
+        <h3><i class="dot" style="background:var(--st-propuesta)"></i>Propuestas abiertas <em id="ov-prop-count">0</em></h3>
+        <div id="ov-props"></div>
+      </div>
+      <div class="ov-col">
+        <h3><i class="dot" style="background:var(--st-cliente)"></i>Clientes <em id="ov-cli-count">0</em></h3>
+        <div id="ov-clients"></div>
+      </div>
     </section>
     <details class="pipeline">
       <summary class="pipeline-head"><h2>Ver embudo de contacto</h2><span class="eyebrow">ESTADOS DE CONTACTO</span></summary>
@@ -163,6 +177,7 @@
       </div>
     </div>
     <div class="view" data-view="propuestas" id="view-propuestas" hidden></div>
+    <div class="view" data-view="hoy" id="view-hoy" hidden></div>
     <div class="view" data-view="seguimientos" id="view-seguimientos" hidden></div>
     <div class="view" data-view="contratos" id="view-contratos" hidden></div>
     <div class="view" data-view="tickets" id="view-tickets" hidden></div>

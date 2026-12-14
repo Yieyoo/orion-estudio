@@ -51,6 +51,15 @@ Solo el dueño (el primer usuario) puede crear usuarios y elegir qué secciones 
 
 En Supabase, ejecuta `supabase/migrations/007_instagram_oferta.sql`. Agrega a cada cliente su usuario de Instagram (sin @; no se puede repetir) y la oferta vigente (lo último que se le ofreció), que se edita desde la ficha del cliente.
 
+### Para hoy, cobros y chat de Instagram
+
+En Supabase, ejecuta `supabase/migrations/008_seguimiento_cobros.sql`. Agrega a cada cliente el link de su chat de Instagram, el siguiente mensaje, el link de la propuesta, lo cobrado a mano y el mantenimiento (precio, cada mes o año, próximo cobro). Lo cobrado se toma de los tickets cuando el cliente los tiene.
+
+- **Para hoy:** a quién escribirle hoy, con el mensaje listo para copiar y el botón para abrir su chat.
+- **Fechas automáticas:** al marcar a alguien como Contactado se agenda el recordatorio a 3 días hábiles; al marcar Hecho el recordatorio, si no contesta en 3 días hábiles aparece en Para hoy para pasarlo a Sin respuesta; Sin respuesta agenda un último mensaje a los 30 días.
+- **Sin respuesta y Perdidos** salen de la lista normal; se ven con su cuadro de arriba o buscando el nombre.
+- **Atajos en la consola:** `orion.find('usuario')`, `orion.get`, `orion.update('usuario', { status: 'respondio' }, 'Título')`, `orion.add({...})`, `orion.hoy()`, `orion.counts()`.
+
 ## Publicar en GitHub Pages
 
 1. Sube los archivos al repositorio.

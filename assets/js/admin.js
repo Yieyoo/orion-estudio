@@ -55,6 +55,7 @@ const DEMO = [
 ];
 
 let clients = [];
+let receiptsByClient = {}; // client_id → [{ kind, total, paid, period }]
 let contractDraft = {};
 const state = { filter: 'all', query: '', sort: 'recent', view: 'table', openId: null, creating: false, email: '', shownView: null };
 const $ = sel => document.querySelector(sel);
@@ -86,6 +87,8 @@ function fromRow(r) {
     tags: r.tags || [], notes: r.notes || '',
     website: r.website || '', address: r.address || '', placeId: r.place_id || '', mapsUrl: r.maps_url || '',
     instagram: r.instagram || '', oferta: r.oferta || '',
+    igThread: r.ig_thread || '', nextMessage: r.next_message || '', proposalUrl: r.proposal_url || '',
+    paid: Number(r.paid) || 0, maintPrice: Number(r.maint_price) || 0, maintPeriod: r.maint_period || 'mes', maintNext: toOffset(r.maint_next),
     history: (r.interactions || [])
       .sort((a, b) => b.created_at.localeCompare(a.created_at))
       .map(i => ({ d: toOffset(i.created_at), s: i.status, t: i.title, n: i.note || '' }))
@@ -116,10 +119,24 @@ function nextHtml(c) {
 const pill = id => `<span class="pill" style="--c:${statusById[id].color}">${statusById[id].label}</span>`;
 const channelHtml = ch => `<span class="channel"><svg viewBox="0 0 24 24">${CHANNELS[ch].icon}</svg>${CHANNELS[ch].label}</span>`;
 
+const PARKED = ['silencio', 'perdido']; // fuera de la cartera activa: solo se ven con su filtro o buscando
+const IN_PROCESS = ['nuevo', 'contactado', 'respondio'];
+
+// Cobros: si el cliente tiene tickets de su página, mandan los tickets; si no, lo que se anotó a mano
+function moneyOf(c) {
+  const rs = receiptsByClient[c.id] || [];
+  const web = rs.filter(r => r.kind !== 'mensualidad');
+  const paid = web.length ? web.reduce((s, r) => s + r.paid, 0) : (Number(c.paid) || 0);
+  const total = Number(c.value) || (web.length ? web.reduce((s, r) => s + r.total, 0) : 0);
+  const maintPaid = rs.filter(r => r.kind === 'mensualidad').reduce((s, r) => s + r.paid, 0);
+  return { total, paid, pending: Math.max(total - paid, 0), maintPaid };
+}
+const igUrl = c => c.igThread || (c.instagram ? `https://www.instagram.com/${encodeURIComponent(c.instagram)}/` : '');
+
 function visibleClients() {
   const q = norm(state.query.trim());
   let list = clients.filter(c =>
-    (state.filter === 'all' ? (c.status !== 'perdido' || q) : c.status === state.filter) &&
+    (state.filter === 'all' ? (!PARKED.includes(c.status) || q) : c.status === state.filter) &&
     (!q || norm([c.name, c.company, c.email, c.service, c.instagram, c.oferta, ...c.tags].join(' ')).includes(q))
   );
   const sorters = {
@@ -137,18 +154,26 @@ function renderStats() {
   const replied = clients.filter(c => ['respondio', 'propuesta', 'cliente', 'perdido'].includes(c.status)).length;
   const open = clients.filter(c => c.status === 'propuesta');
   const rate = contacted ? Math.round(replied / contacted * 100) : 0;
-  const active = clients.filter(c => c.status !== 'perdido').length;
-  $('#kpi-total').textContent = active;
-  $('#kpi-lost').textContent = count('perdido');
-  $('#kpi-lost-btn').classList.toggle('is-active', state.filter === 'perdido');
-  $('#kpi-rate').textContent = rate + '%';
-  $('#kpi-rate-bar').style.width = rate + '%';
+  const active = clients.filter(c => !PARKED.includes(c.status)).length;
+  const inProcess = clients.filter(c => IN_PROCESS.includes(c.status)).length;
+  const won = clients.filter(c => c.status === 'cliente');
+  const cash = won.map(moneyOf);
+  const paidSum = cash.reduce((s, m) => s + m.paid + m.maintPaid, 0);
+  const pendingSum = cash.reduce((s, m) => s + m.pending, 0);
+  $('#kpi-active').textContent = inProcess;
+  $('#kpi-active-note').textContent = `contactados y respondieron · ${rate}% contesta`;
   $('#kpi-silent').textContent = count('silencio');
+  $('#kpi-lost').textContent = count('perdido');
+  document.querySelectorAll('.kpis .kpi-btn[data-filter]').forEach(b => b.classList.toggle('is-active', state.filter === b.dataset.filter));
   $('#kpi-pipeline').textContent = '$' + open.reduce((s, c) => s + c.value, 0).toLocaleString('es-MX');
   $('#kpi-pipeline-count').textContent = `${open.length} propuesta${open.length === 1 ? '' : 's'} en espera`;
+  $('#kpi-paid').textContent = '$' + paidSum.toLocaleString('es-MX');
+  $('#kpi-paid-note').textContent = `${won.length} cliente${won.length === 1 ? '' : 's'} · por cobrar $${pendingSum.toLocaleString('es-MX')}`;
   $('#nav-count-all').textContent = active;
+  $('#nav-count-today').textContent = todayList().length;
   $('#nav-count-prop').textContent = open.length;
   $('#nav-count-due').textContent = clients.filter(c => c.status !== 'perdido' && c.nextStep !== null && c.nextStep <= 0).length;
+  renderOverview();
 
   $('#pipeline-bar').innerHTML = STATUSES.map(s =>
     `<i style="flex-grow:${count(s.id)};background:${s.color}" title="${s.label}: ${count(s.id)}"></i>`).join('');
@@ -176,7 +201,7 @@ function renderTable(list) {
 }
 
 function renderKanban(list) {
-  const lanes = state.filter === 'all' ? STATUSES.filter(s => s.id !== 'perdido') : [statusById[state.filter]];
+  const lanes = state.filter === 'all' ? STATUSES.filter(s => !PARKED.includes(s.id)) : [statusById[state.filter]];
   $('#kanban-view').innerHTML = lanes.map(s => {
     const items = list.filter(c => c.status === s.id);
     return `<div class="lane" style="--c:${s.color}">
@@ -189,7 +214,37 @@ function renderKanban(list) {
   }).join('');
 }
 
+// Propuestas abiertas y clientes con sus cobros, arriba de la lista
+function renderOverview() {
+  if (!$('#ov-props')) return;
+  const sentDay = c => c.history.find(h => h.s === 'propuesta')?.d ?? c.lastContact;
+  const open = clients.filter(c => c.status === 'propuesta').sort((a, b) => (sentDay(a) ?? 0) - (sentDay(b) ?? 0));
+  const won = clients.filter(c => c.status === 'cliente');
+  $('#ov-prop-count').textContent = open.length;
+  $('#ov-cli-count').textContent = won.length;
+  $('#ov-props').innerHTML = open.length ? open.map(c => {
+    const d = sentDay(c);
+    const age = d === null || d === undefined ? '' : d === 0 ? 'enviada hoy' : `esperando ${-d} d`;
+    return `<div class="ov-row" data-id="${c.id}">
+      <div><strong>${esc(c.name)}</strong><small>${esc(c.oferta || c.service) || 'Sin oferta anotada'}</small></div>
+      <span class="ov-tag${d !== null && d <= -7 ? ' warn' : ''}">${age}</span>
+      ${c.proposalUrl ? `<a class="mini-btn mini-text" href="${esc(c.proposalUrl)}" target="_blank" rel="noopener">Ver</a>` : ''}
+      <b class="money">${money(c.value)}</b>
+    </div>`;
+  }).join('') : '<p class="col-empty">No hay propuestas abiertas.</p>';
+  $('#ov-clients').innerHTML = won.length ? won.map(c => {
+    const m = moneyOf(c);
+    const maint = c.maintPrice ? `Mant. $${c.maintPrice.toLocaleString('es-MX')}/${c.maintPeriod}${c.maintNext != null ? ' · cobra ' + relDay(c.maintNext).toLowerCase() : ''}` : 'Sin mantenimiento anotado';
+    return `<div class="ov-row" data-id="${c.id}">
+      <div><strong>${esc(c.name)}</strong><small>${maint}</small></div>
+      <span class="ov-tag${m.pending ? ' warn' : ' ok'}">${m.total ? (m.pending ? 'falta $' + m.pending.toLocaleString('es-MX') : 'pagado') : 'sin precio'}</span>
+      <b class="money">${m.paid ? '$' + m.paid.toLocaleString('es-MX') : '$0'}${m.total ? `<small> de $${m.total.toLocaleString('es-MX')}</small>` : ''}</b>
+    </div>`;
+  }).join('') : '<p class="col-empty">Aún no hay clientes.</p>';
+}
+
 const VIEWS = {
+  hoy: { title: 'Para hoy', eyebrow: 'CRM · A QUIÉN ESCRIBIRLE HOY' },
   prospectar: { title: 'Buscar prospectos', eyebrow: 'CRM · NEGOCIOS EN TU ZONA' },
   tickets: { title: 'Tickets', eyebrow: 'CRM · COMPROBANTES DE PAGO' },
   clientes: { title: 'Clientes', eyebrow: 'CRM · CLIENTES Y PROSPECTOS' },
@@ -204,7 +259,8 @@ const currentView = () => VIEWS[location.hash.slice(1)] ? location.hash.slice(1)
 // Permisos: el dueño ve todo; los demás usuarios solo las secciones que el dueño les dio. Ajustes es de todos.
 const SECTIONS = ['prospectar', 'clientes', 'tickets', 'propuestas', 'seguimientos', 'reportes'];
 const isOwner = () => Boolean(state.me?.is_owner);
-const canSee = view => view === 'ajustes' || isOwner() || (view === 'contratos' ? Boolean(state.me?.permissions?.includes('clientes')) : Boolean(state.me?.permissions?.includes(view)));
+const PERM_OF = { contratos: 'clientes', hoy: 'seguimientos' };
+const canSee = view => view === 'ajustes' || isOwner() || Boolean(state.me?.permissions?.includes(PERM_OF[view] || view));
 const canEditClients = () => ['clientes', 'prospectar'].some(canSee);
 
 function render() {
@@ -231,6 +287,7 @@ function render() {
   }
   if (view === 'propuestas') renderProposals();
   if (view === 'seguimientos') renderFollowups();
+  if (view === 'hoy') renderToday();
   if (view === 'contratos') renderContracts();
   if (view === 'reportes') renderReports();
   if (view === 'prospectar' && typeof renderProspects === 'function') renderProspects();
@@ -282,10 +339,24 @@ function renderDrawer() {
           <div><span>Próximo paso</span><b>${esc(c.nextLabel)}</b></div>
           <div><span>Instagram</span><b>${c.instagram ? `<a class="inline-link" href="https://www.instagram.com/${encodeURIComponent(c.instagram)}/" target="_blank" rel="noopener">@${esc(c.instagram)}</a>` : '—'}</b></div>
           <div class="span-2"><span>Oferta vigente</span><input class="oferta-box" id="oferta-box" value="${esc(c.oferta)}" placeholder="Ej. $2,500 mitad y mitad + $199/mes · se guarda al salir del campo"></div>
+          <div class="span-2"><span>Chat de Instagram</span><input class="oferta-box" data-field="igThread" data-col="ig_thread" value="${esc(c.igThread)}" placeholder="https://www.instagram.com/direct/t/…"></div>
+          <div class="span-2"><span>Link de la propuesta</span><input class="oferta-box" data-field="proposalUrl" data-col="proposal_url" value="${esc(c.proposalUrl)}" placeholder="https://claude.ai/artifact/…"></div>
+          <div class="span-2"><span>Siguiente mensaje</span><textarea class="note-box note-short" data-field="nextMessage" data-col="next_message" placeholder="El texto exacto que toca mandar · se guarda al salir del campo">${esc(c.nextMessage)}</textarea></div>
           ${c.website ? `<div class="span-2"><span>Sitio web</span><b><a class="inline-link" href="${esc(c.website)}" target="_blank" rel="noopener">${esc(c.website.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, ''))}</a></b></div>` : ''}
           ${c.address ? `<div class="span-2"><span>Dirección</span><b>${esc(c.address)}${c.mapsUrl ? ` · <a class="inline-link" href="${esc(c.mapsUrl)}" target="_blank" rel="noopener">Ver en Maps</a>` : ''}</b></div>` : ''}
         </div>
       </section>
+      ${c.status === 'cliente' || c.paid || c.maintPrice ? `<section class="drawer-section">
+        <p class="eyebrow">COBROS</p>
+        <div class="info">
+          <div><span>Precio de la página</span><b>${money(c.value)}</b></div>
+          <div><span>Cobrado</span><b>${money(moneyOf(c).paid)} ${(receiptsByClient[c.id] || []).some(r => r.kind !== 'mensualidad') ? '<small class="muted">· de los tickets</small>' : ''}</b></div>
+          ${(receiptsByClient[c.id] || []).some(r => r.kind !== 'mensualidad') ? '' : `<div><span>Cobrado a mano (MXN)</span><input class="oferta-box" type="number" min="0" step="50" data-field="paid" data-col="paid" data-num value="${c.paid || ''}"></div>`}
+          <div><span>Mantenimiento (MXN)</span><input class="oferta-box" type="number" min="0" step="1" data-field="maintPrice" data-col="maint_price" data-num value="${c.maintPrice || ''}" placeholder="199"></div>
+          <div><span>Cada</span><select class="oferta-box" data-field="maintPeriod" data-col="maint_period"><option value="mes"${c.maintPeriod === 'mes' ? ' selected' : ''}>mes</option><option value="año"${c.maintPeriod === 'año' ? ' selected' : ''}>año</option></select></div>
+          <div><span>Próximo cobro</span><input class="oferta-box" type="date" data-field="maintNext" data-col="maint_next" data-date value="${c.maintNext !== null ? toISODate(c.maintNext) : ''}"></div>
+        </div>
+      </section>` : ''}
       ${c.tags.length ? `<section class="drawer-section">
         <p class="eyebrow">ETIQUETAS</p>
         <div class="tags">${c.tags.map(t => `<span class="tag">#${esc(t)}</span>`).join('')}</div>
@@ -357,22 +428,54 @@ function closeDrawer() {
 }
 
 // Guarda cambios de un cliente (columnas de Supabase) y, si hay título, lo anota en su historial
+// Días hábiles (lun–vie) a partir de hoy
+function businessDays(n) {
+  const d = startOfToday();
+  let added = 0;
+  while (added < n) { d.setDate(d.getDate() + 1); if (d.getDay() !== 0 && d.getDay() !== 6) added++; }
+  return Math.round((d - startOfToday()) / DAY);
+}
+const LABEL_REMINDER = 'Recordatorio';
+const LABEL_TO_SILENCE = 'Pasar a sin respuesta si no contesta';
+const LABEL_LAST_TRY = 'Último mensaje (con el diseño)';
+const REMINDER_TEXT = '¡Hola! Solo para no dejarlo en el aire: si les interesa ver cómo se vería su página, se la armo sin compromiso con fotos de su perfil 🙌';
+
+// Fechas automáticas al cambiar de estado, solo si no se dio una fecha a mano
+function autoDates(c, patch) {
+  if ('next_step' in patch || !patch.status || patch.status === c.status) return patch;
+  const set = (days, label, msg) => Object.assign(patch, { next_step: toISODate(days), next_label: label, ...(msg !== undefined ? { next_message: msg } : {}) });
+  if (patch.status === 'contactado') set(businessDays(3), LABEL_REMINDER, REMINDER_TEXT);
+  if (patch.status === 'silencio') set(30, LABEL_LAST_TRY, null);
+  if (['perdido', 'cliente'].includes(patch.status)) Object.assign(patch, { next_step: null, next_label: null, next_message: null });
+  return patch;
+}
+
+// Columnas de Supabase → campos de la pantalla
+const LOCAL = {
+  status: ['status'], name: ['name'], company: ['company', v => v || ''], email: ['email', v => v || ''], phone: ['phone', v => v || ''],
+  service: ['service', v => v || ''], value: ['value', v => Number(v) || 0], notes: ['notes', v => v || ''], tags: ['tags', v => v || []],
+  last_contact: ['lastContact', toOffset], next_step: ['nextStep', toOffset], next_label: ['nextLabel', v => v || '—'],
+  instagram: ['instagram', v => v || ''], oferta: ['oferta', v => v || ''], ig_thread: ['igThread', v => v || ''],
+  next_message: ['nextMessage', v => v || ''], proposal_url: ['proposalUrl', v => v || ''], paid: ['paid', v => Number(v) || 0],
+  maint_price: ['maintPrice', v => Number(v) || 0], maint_period: ['maintPeriod', v => v || 'mes'], maint_next: ['maintNext', toOffset]
+};
+
 async function updateClient(c, patch, title) {
+  patch = autoDates(c, { ...patch });
   const status = patch.status || c.status;
   if (db) {
     const { error } = await db.from('clients').update(patch).eq('id', c.id);
-    if (error) return toast('No se pudo guardar: ' + error.message);
+    if (error) { toast('No se pudo guardar: ' + error.message); return false; }
     if (title) {
       const { error: histError } = await db.from('interactions').insert({ client_id: c.id, status, title });
       if (histError) toast('Cambio guardado, pero no el historial: ' + histError.message);
     }
   }
+  for (const [col, v] of Object.entries(patch)) if (LOCAL[col]) c[LOCAL[col][0]] = LOCAL[col][1] ? LOCAL[col][1](v) : v;
   c.status = status;
-  if ('last_contact' in patch) c.lastContact = toOffset(patch.last_contact);
-  if ('next_step' in patch) c.nextStep = toOffset(patch.next_step);
-  if ('next_label' in patch) c.nextLabel = patch.next_label || '—';
   if (title) c.history.unshift({ d: 0, s: status, t: title, n: '' });
   render();
+  return true;
 }
 
 const setStatus = (c, status) => updateClient(c, { status, last_contact: toISODate(0) }, statusById[status].label);
@@ -389,14 +492,15 @@ async function saveNotes(c, notes) {
 
 const cleanIg = v => (v || '').trim().replace(/^https?:\/\/(www\.)?instagram\.com\//i, '').replace(/^@/, '').replace(/[/?].*$/, '').toLowerCase();
 
-async function saveField(c, key, column, value) {
+async function saveField(c, key, column, value, dbValue = value || null) {
   if (value === c[key]) return;
   if (db) {
-    const { error } = await db.from('clients').update({ [column]: value || null }).eq('id', c.id);
+    const { error } = await db.from('clients').update({ [column]: dbValue }).eq('id', c.id);
     if (error) return toast('No se pudo guardar: ' + error.message);
   }
   c[key] = value;
   toast('Guardado');
+  renderStats();
 }
 
 async function createClient(form) {
@@ -444,7 +548,18 @@ function handleAction(act, el) {
   const c = holder && findClient(holder.dataset.id);
   if (act === 'won') return updateClient(c, { status: 'cliente', last_contact: toISODate(0) }, 'Propuesta aceptada');
   if (act === 'lost') return updateClient(c, { status: 'perdido', last_contact: toISODate(0), next_step: null, next_label: null }, 'Propuesta rechazada');
-  if (act === 'done') return updateClient(c, { last_contact: toISODate(0), next_step: null, next_label: null }, 'Seguimiento: ' + c.nextLabel);
+  if (act === 'done') {
+    const reminder = c.status === 'contactado' && c.nextLabel === LABEL_REMINDER;
+    return updateClient(c, reminder
+      ? { last_contact: toISODate(0), next_step: toISODate(businessDays(3)), next_label: LABEL_TO_SILENCE, next_message: null }
+      : { last_contact: toISODate(0), next_step: null, next_label: null, next_message: null }, 'Seguimiento: ' + c.nextLabel);
+  }
+  if (act === 'to-silence') return updateClient(c, { status: 'silencio' }, 'Sin respuesta al recordatorio');
+  if (act === 'silence-all') return silenceAll();
+  if (act === 'copy-msg') {
+    navigator.clipboard?.writeText(c.nextMessage).then(() => toast('Mensaje copiado'), () => toast('No se pudo copiar'));
+    return;
+  }
   if (act === 'snooze') return updateClient(c, { next_step: toISODate(Math.max(c.nextStep ?? 0, 0) + 3) });
   if (act === 'copy') {
     const text = $('#tpl-' + el.dataset.key).value;
@@ -506,6 +621,53 @@ function renderProposals() {
       ${column('Ganadas', statusById.cliente.color, won)}
       ${column('Perdidas', statusById.perdido.color, lost)}
     </div>`;
+}
+
+// ---------- Para hoy ----------
+// Todo lo que toca hoy (o ya se pasó), sin perdidos ni clientes
+const todayList = () => clients
+  .filter(c => c.nextStep !== null && c.nextStep <= 0 && !['perdido', 'cliente'].includes(c.status))
+  .sort((a, b) => a.nextStep - b.nextStep);
+
+async function silenceAll() {
+  const list = todayList().filter(c => c.nextLabel === LABEL_TO_SILENCE);
+  if (!list.length || !confirm(`¿Pasar ${list.length} a "Sin respuesta"?`)) return;
+  for (const c of list) await updateClient(c, { status: 'silencio' }, 'Sin respuesta al recordatorio');
+  toast(`${list.length} pasaron a Sin respuesta`);
+}
+
+function renderToday() {
+  const all = todayList();
+  const toSilence = all.filter(c => c.nextLabel === LABEL_TO_SILENCE);
+  const write = all.filter(c => c.nextLabel !== LABEL_TO_SILENCE);
+  const row = c => `<div class="td-item" data-id="${c.id}">
+      <div class="td-head">
+        <div><strong>${esc(c.name)}</strong><small>${c.instagram ? '@' + esc(c.instagram) + ' · ' : ''}${pill(c.status)}</small></div>
+        <span class="${c.nextStep < 0 ? 'due' : 'today'}">${c.nextStep < 0 ? `vencido hace ${-c.nextStep} d` : 'hoy'}</span>
+      </div>
+      <p class="td-label">${esc(c.nextLabel)}</p>
+      ${c.nextMessage ? `<p class="td-msg">${esc(c.nextMessage)}</p>` : '<p class="td-msg muted">Sin mensaje escrito: ábrelo y anótalo en “Siguiente mensaje”.</p>'}
+      <div class="td-actions">
+        ${c.nextMessage ? '<button class="btn btn-ghost btn-sm" data-act="copy-msg">Copiar mensaje</button>' : ''}
+        ${igUrl(c) ? `<a class="btn btn-ghost btn-sm" href="${esc(igUrl(c))}" target="_blank" rel="noopener">${c.igThread ? 'Abrir chat' : 'Abrir perfil'}</a>` : ''}
+        ${contactButtons(c)}
+        <button class="mini-btn mini-text" data-act="snooze" title="Posponer 3 días">+3d</button>
+        <button class="btn btn-dark btn-sm" data-act="done">Hecho</button>
+      </div>
+    </div>`;
+  $('#view-hoy').innerHTML = `
+    <div class="fu-summary">
+      <div class="fu-stat due"><strong>${all.filter(c => c.nextStep < 0).length}</strong><span>Vencidos</span></div>
+      <div class="fu-stat today"><strong>${all.filter(c => c.nextStep === 0).length}</strong><span>Hoy</span></div>
+      <div class="fu-stat"><strong>${write.length}</strong><span>Por escribir</span></div>
+      <div class="fu-stat"><strong>${toSilence.length}</strong><span>A sin respuesta</span></div>
+    </div>
+    ${write.length ? `<section class="td-group"><h3>Por escribir <em>${write.length}</em></h3>${write.map(row).join('')}</section>` : ''}
+    ${toSilence.length ? `<section class="td-group"><h3>No contestaron el recordatorio <em>${toSilence.length}</em>
+        <button class="btn btn-dark btn-sm" data-act="silence-all">Pasar todos a Sin respuesta</button></h3>
+        ${toSilence.map(c => `<div class="td-item td-compact" data-id="${c.id}"><div class="td-head"><div><strong>${esc(c.name)}</strong><small>${c.instagram ? '@' + esc(c.instagram) : ''}</small></div>
+          <button class="btn btn-ghost btn-sm" data-act="to-silence">Sin respuesta</button></div></div>`).join('')}</section>` : ''}
+    ${all.length ? '' : '<div class="empty"><strong>Todo al día</strong><p>Hoy no toca escribirle a nadie.</p></div>'}`;
 }
 
 // ---------- Seguimientos ----------
@@ -866,11 +1028,11 @@ function exportCsv() {
 
 $('#search').addEventListener('input', e => { state.query = e.target.value; render(); });
 $('#sort').addEventListener('change', e => { state.sort = e.target.value; render(); });
-$('#kpi-lost-btn').addEventListener('click', () => {
-  state.filter = state.filter === 'perdido' ? 'all' : 'perdido';
+document.querySelectorAll('.kpis .kpi-btn[data-filter]').forEach(b => b.addEventListener('click', () => {
+  state.filter = state.filter === b.dataset.filter ? 'all' : b.dataset.filter;
   render();
   document.querySelector('.board')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-});
+}));
 $('#chips').addEventListener('click', e => {
   const b = e.target.closest('[data-filter]');
   if (b) { state.filter = b.dataset.filter; render(); }
@@ -915,6 +1077,14 @@ $('#drawer').addEventListener('click', e => {
 $('#drawer').addEventListener('change', e => {
   if (e.target.id === 'note-box' && state.openId) saveNotes(findClient(state.openId), e.target.value.trim());
   if (e.target.id === 'oferta-box' && state.openId) saveField(findClient(state.openId), 'oferta', 'oferta', e.target.value.trim());
+  const f = e.target.dataset.field;
+  if (f && state.openId) {
+    const c = findClient(state.openId);
+    const raw = e.target.value.trim();
+    if ('num' in e.target.dataset) saveField(c, f, e.target.dataset.col, raw === '' ? 0 : Number(raw), raw === '' ? null : Number(raw));
+    else if ('date' in e.target.dataset) saveField(c, f, e.target.dataset.col, raw ? toOffset(raw) : null, raw || null);
+    else saveField(c, f, e.target.dataset.col, raw);
+  }
 });
 $('#drawer').addEventListener('submit', e => {
   e.preventDefault();
@@ -973,7 +1143,66 @@ async function init() {
   const { data, error } = await db.from('clients').select('*, interactions(*)').order('created_at');
   if (error) return toast('Error al cargar clientes: ' + error.message);
   clients = data.map(fromRow);
+  await loadReceiptMoney();
   render();
 }
+
+// Lo cobrado de cada cliente, sacado de sus tickets (si la tabla existe)
+async function loadReceiptMoney() {
+  if (!db) return;
+  const { data, error } = await db.from('receipts').select('client_id, kind, total, payments, period');
+  if (error || !data) return;
+  receiptsByClient = {};
+  for (const r of data) {
+    if (!r.client_id) continue;
+    const paid = (r.payments || []).reduce((s, p) => s + (Number(p.amount) || 0), 0);
+    (receiptsByClient[r.client_id] ||= []).push({ kind: r.kind, total: Number(r.total) || 0, paid, period: r.period });
+  }
+}
+
+// ---------- Atajos para Claude (consola del navegador) ----------
+// orion.find('usuario') · orion.get('usuario') · orion.update('usuario', { status: 'respondio' }, 'Título del historial')
+// orion.add({ name, instagram, notes, … }) · orion.hoy() · orion.counts()
+// Las columnas van en snake_case (next_step 'YYYY-MM-DD', next_label, next_message, ig_thread, proposal_url, oferta, paid, maint_*).
+window.orion = {
+  find(ig) {
+    const u = cleanIg(ig);
+    return clients.find(c => c.instagram === u) || clients.find(c => new RegExp('@' + u.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b', 'i').test(c.notes));
+  },
+  get(ig) {
+    const c = this.find(ig);
+    if (!c) return null;
+    const { history, notes, ...rest } = c;
+    return { ...rest, notes: notes.slice(-600), last: history.slice(0, 3).map(h => h.t) };
+  },
+  async update(ig, patch, title) {
+    const c = typeof ig === 'object' ? ig : this.find(ig);
+    if (!c) throw new Error('No existe: ' + ig);
+    if (patch.instagram) patch.instagram = cleanIg(patch.instagram);
+    if (await updateClient(c, patch, title) === false) throw new Error('No se guardó ' + c.name);
+    return c.status;
+  },
+  async add(row) {
+    const ig = cleanIg(row.instagram);
+    if (ig && this.find(ig)) throw new Error('Ya existe: @' + ig);
+    const full = { status: 'contactado', channel: 'instagram', last_contact: toISODate(0), tags: [], ...row, instagram: ig || null };
+    autoDates({ status: 'nuevo' }, full);
+    if (!db) { const c = fromRow({ ...full, id: Date.now() }); clients.push(c); render(); return c; }
+    const { data, error } = await db.from('clients').insert(full).select().single();
+    if (error) throw new Error(error.message);
+    await db.from('interactions').insert({ client_id: data.id, status: full.status, title: statusById[full.status].label });
+    const c = fromRow(data);
+    clients.push(c);
+    render();
+    return c;
+  },
+  hoy() {
+    return todayList().map(c => ({ ig: c.instagram, name: c.name, status: c.status, late: -c.nextStep, label: c.nextLabel, msg: c.nextMessage, chat: igUrl(c) }));
+  },
+  counts() {
+    return Object.fromEntries(STATUSES.map(s => [s.id, clients.filter(c => c.status === s.id).length]));
+  },
+  all: () => clients
+};
 
 init();
