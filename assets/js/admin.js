@@ -119,7 +119,7 @@ const channelHtml = ch => `<span class="channel"><svg viewBox="0 0 24 24">${CHAN
 function visibleClients() {
   const q = norm(state.query.trim());
   let list = clients.filter(c =>
-    (state.filter === 'all' || c.status === state.filter) &&
+    (state.filter === 'all' ? (c.status !== 'perdido' || q) : c.status === state.filter) &&
     (!q || norm([c.name, c.company, c.email, c.service, c.instagram, c.oferta, ...c.tags].join(' ')).includes(q))
   );
   const sorters = {
@@ -137,15 +137,18 @@ function renderStats() {
   const replied = clients.filter(c => ['respondio', 'propuesta', 'cliente', 'perdido'].includes(c.status)).length;
   const open = clients.filter(c => c.status === 'propuesta');
   const rate = contacted ? Math.round(replied / contacted * 100) : 0;
-  $('#kpi-total').textContent = clients.length;
+  const active = clients.filter(c => c.status !== 'perdido').length;
+  $('#kpi-total').textContent = active;
+  $('#kpi-lost').textContent = count('perdido');
+  $('#kpi-lost-btn').classList.toggle('is-active', state.filter === 'perdido');
   $('#kpi-rate').textContent = rate + '%';
   $('#kpi-rate-bar').style.width = rate + '%';
   $('#kpi-silent').textContent = count('silencio');
   $('#kpi-pipeline').textContent = '$' + open.reduce((s, c) => s + c.value, 0).toLocaleString('es-MX');
   $('#kpi-pipeline-count').textContent = `${open.length} propuesta${open.length === 1 ? '' : 's'} en espera`;
-  $('#nav-count-all').textContent = clients.length;
+  $('#nav-count-all').textContent = active;
   $('#nav-count-prop').textContent = open.length;
-  $('#nav-count-due').textContent = clients.filter(c => c.nextStep !== null && c.nextStep <= 0).length;
+  $('#nav-count-due').textContent = clients.filter(c => c.status !== 'perdido' && c.nextStep !== null && c.nextStep <= 0).length;
 
   $('#pipeline-bar').innerHTML = STATUSES.map(s =>
     `<i style="flex-grow:${count(s.id)};background:${s.color}" title="${s.label}: ${count(s.id)}"></i>`).join('');
@@ -153,7 +156,7 @@ function renderStats() {
     `<span><i class="dot" style="background:${s.color}"></i>${s.label} <b>${count(s.id)}</b></span>`).join('');
 
   $('#chips').innerHTML = [{ id: 'all', label: 'Todos' }, ...STATUSES].map(s => {
-    const n = s.id === 'all' ? clients.length : count(s.id);
+    const n = s.id === 'all' ? active : count(s.id);
     return `<button class="chip${state.filter === s.id ? ' is-active' : ''}" data-filter="${s.id}" role="tab" aria-selected="${state.filter === s.id}">
       ${s.color ? `<i class="dot" style="background:${s.color}"></i>` : ''}${s.label} <em>${n}</em></button>`;
   }).join('');
@@ -173,7 +176,7 @@ function renderTable(list) {
 }
 
 function renderKanban(list) {
-  const lanes = state.filter === 'all' ? STATUSES : [statusById[state.filter]];
+  const lanes = state.filter === 'all' ? STATUSES.filter(s => s.id !== 'perdido') : [statusById[state.filter]];
   $('#kanban-view').innerHTML = lanes.map(s => {
     const items = list.filter(c => c.status === s.id);
     return `<div class="lane" style="--c:${s.color}">
@@ -863,6 +866,11 @@ function exportCsv() {
 
 $('#search').addEventListener('input', e => { state.query = e.target.value; render(); });
 $('#sort').addEventListener('change', e => { state.sort = e.target.value; render(); });
+$('#kpi-lost-btn').addEventListener('click', () => {
+  state.filter = state.filter === 'perdido' ? 'all' : 'perdido';
+  render();
+  document.querySelector('.board')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+});
 $('#chips').addEventListener('click', e => {
   const b = e.target.closest('[data-filter]');
   if (b) { state.filter = b.dataset.filter; render(); }

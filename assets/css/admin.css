@@ -107,7 +107,7 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round
 .search kbd { padding: 2px 6px; border: 1px solid var(--line); color: var(--muted); font: 10px var(--mono); }
 
 /* KPIs */
-.kpis { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 12px; margin: 22px 0 12px; }
+.kpis { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 12px; margin: 22px 0 12px; }
 .kpi { min-width: 0; min-height: 124px; padding: 18px 18px 16px; border: 1px solid var(--line); border-radius: 5px; background: var(--card); }
 .kpi p { margin-bottom: 14px; color: var(--muted); font: 9px var(--mono); letter-spacing: 1px; text-transform: uppercase; }
 .kpi strong { display: block; font: 600 36px/1 var(--display); letter-spacing: -.05em; }
@@ -115,6 +115,11 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round
 .kpi .up { color: var(--st-respondio); font-weight: 600; }
 .kpi-dark { background: var(--ink); border-color: var(--ink); color: #fff; }
 .kpi-dark p,.kpi-dark small { color: #9aa2b3; }
+.kpi-lost { font: inherit; text-align: left; color: var(--muted); cursor: pointer; transition: border-color .2s, background .2s; }
+.kpi-lost strong { color: var(--muted); }
+.kpi-lost:hover, .kpi-lost.is-active { border-color: var(--st-perdido); }
+.kpi-lost.is-active { background: color-mix(in srgb, var(--st-perdido) 8%, var(--card)); }
+.kpi-lost:focus-visible { outline: 2px solid var(--st-perdido); outline-offset: 2px; }
 .meter { height: 4px; margin-top: 16px; background: var(--paper-deep); }
 .meter i { display: block; height: 100%; width: 0; background: var(--blue); transition: width .6s cubic-bezier(.2,.7,.2,1); }
 
@@ -441,6 +446,7 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round
 @media (max-width: 1200px) {
   .kpis { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .kpi-dark { grid-column: span 1; }
+  .kpi-lost { grid-column: span 2; min-height: 0; }
 }
 @media (max-width: 900px) {
   .crm { grid-template-columns: 1fr; }
@@ -471,6 +477,7 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round
   .hbar { grid-template-columns: 110px 1fr 84px; gap: 10px; }
   .kpi strong { font-size: 28px; }
   .kpi-dark { grid-column: span 2; }
+  .kpi-lost { grid-column: span 1; }
   .board-toolbar { flex-direction: column; align-items: stretch; }
   .toolbar-right { justify-content: space-between; }
   .login-page { grid-template-columns: 1fr; }
