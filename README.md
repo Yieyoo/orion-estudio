@@ -57,6 +57,7 @@ En Supabase, ejecuta `supabase/migrations/008_seguimiento_cobros.sql`. Agrega a 
 
 - **Para hoy:** a quién escribirle hoy, con el mensaje listo para copiar y el botón para abrir su chat.
 - **Fechas automáticas:** al marcar a alguien como Contactado se agenda el recordatorio a 3 días hábiles; al marcar Hecho el recordatorio, si no contesta en 3 días hábiles aparece en Para hoy para pasarlo a Sin respuesta; Sin respuesta agenda un último mensaje a los 30 días.
+- **Propuestas:** al marcar Propuesta enviada (o Hecho en "mandar la propuesta") se agenda el seguimiento del día 2, luego el del día 5 (la mitad para empezar) y el último; si no contestan, aparece para pasarla a Sin respuesta.
 - **Sin respuesta y Perdidos** salen de la lista normal; se ven con su cuadro de arriba o buscando el nombre.
 - **Atajos en la consola:** `orion.find('usuario')`, `orion.get`, `orion.update('usuario', { status: 'respondio' }, 'Título')`, `orion.add({...})`, `orion.hoy()`, `orion.counts()`.
 

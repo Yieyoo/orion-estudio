@@ -440,12 +440,25 @@ const LABEL_TO_SILENCE = 'Pasar a sin respuesta si no contesta';
 const LABEL_LAST_TRY = 'Último mensaje (con el diseño)';
 const REMINDER_TEXT = '¡Hola! Solo para no dejarlo en el aire: si les interesa ver cómo se vería su página, se la armo sin compromiso con fotos de su perfil 🙌';
 
+// Secuencia de seguimiento de una propuesta: cada "Hecho" agenda el siguiente paso
+const half = c => c.value ? ` ($${(c.value / 2).toLocaleString('es-MX')})` : '';
+const PROPOSAL_STEPS = [
+  { label: 'Propuesta · seguimiento día 2', wait: 2,
+    msg: () => '¡Hola! ¿Pudieron ver la propuesta? Si quieren, le cambio colores, fotos o secciones sin costo antes de decidir 🙌' },
+  { label: 'Propuesta · seguimiento día 5', wait: 3,
+    msg: c => `¡Hola! Para empezar solo es la mitad${half(c)} y la otra mitad hasta que la tengan lista y les guste. ¿Les aparto lugar esta semana?` },
+  { label: 'Propuesta · último seguimiento', wait: 5,
+    msg: () => '¡Hola! No quiero insistir de más 😊 Si por ahora no es buen momento, les guardo el diseño y lo retomamos cuando quieran. ¿Lo dejamos para más adelante?' }
+];
+const proposalStep = (c, i) => ({ next_step: toISODate(businessDays(PROPOSAL_STEPS[i].wait)), next_label: PROPOSAL_STEPS[i].label, next_message: PROPOSAL_STEPS[i].msg(c) });
+
 // Fechas automáticas al cambiar de estado, solo si no se dio una fecha a mano
 function autoDates(c, patch) {
   if ('next_step' in patch || !patch.status || patch.status === c.status) return patch;
   const set = (days, label, msg) => Object.assign(patch, { next_step: toISODate(days), next_label: label, ...(msg !== undefined ? { next_message: msg } : {}) });
   if (patch.status === 'contactado') set(businessDays(3), LABEL_REMINDER, REMINDER_TEXT);
   if (patch.status === 'silencio') set(30, LABEL_LAST_TRY, null);
+  if (patch.status === 'propuesta') Object.assign(patch, proposalStep({ ...c, value: patch.value ?? c.value }, 0));
   if (['perdido', 'cliente'].includes(patch.status)) Object.assign(patch, { next_step: null, next_label: null, next_message: null });
   return patch;
 }
@@ -549,6 +562,13 @@ function handleAction(act, el) {
   if (act === 'won') return updateClient(c, { status: 'cliente', last_contact: toISODate(0) }, 'Propuesta aceptada');
   if (act === 'lost') return updateClient(c, { status: 'perdido', last_contact: toISODate(0), next_step: null, next_label: null }, 'Propuesta rechazada');
   if (act === 'done') {
+    if (c.status === 'propuesta') {
+      const i = PROPOSAL_STEPS.findIndex(st => st.label === c.nextLabel);
+      const next = i === PROPOSAL_STEPS.length - 1
+        ? { next_step: toISODate(businessDays(5)), next_label: LABEL_TO_SILENCE, next_message: null }
+        : proposalStep(c, i + 1); // i = -1 (p. ej. "Mandar las láminas") arranca la secuencia
+      return updateClient(c, { last_contact: toISODate(0), ...next }, 'Seguimiento: ' + c.nextLabel);
+    }
     const reminder = c.status === 'contactado' && c.nextLabel === LABEL_REMINDER;
     return updateClient(c, reminder
       ? { last_contact: toISODate(0), next_step: toISODate(businessDays(3)), next_label: LABEL_TO_SILENCE, next_message: null }
